@@ -42,6 +42,8 @@ def document_to_dict(document: Document) -> dict:
         "chunk_count": document.chunk_count,
         "error": document.error,
         "created_at": document.created_at,
+        "content_hash": document.content_hash,
+        "file_size": document.file_size,
     }
 
 
@@ -60,6 +62,28 @@ def rejected_document_dict(kb_id: str, filename: str, error: str) -> dict:
         "chunk_count": 0,
         "error": error,
         "created_at": None,
+        "content_hash": "",
+        "file_size": 0,
+    }
+
+
+def chunk_to_dict(chunk: Chunk) -> dict:
+    """Chunk → 与 schemas.DocumentChunkOut 对齐的字典（切片详情）。
+
+    正文不截断：切片详情展示的就是入库时的原始片段文本；
+    ``page`` 用与检索引用一致的 ``page_label``（未知时为 None）。
+    """
+    text = chunk.text or ""
+    return {
+        "chunk_id": chunk.id,
+        "doc_id": chunk.doc_id,
+        "chunk_index": chunk.chunk_index,
+        "page": chunk.page_label,
+        "page_start": chunk.page_start,
+        "page_end": chunk.page_end,
+        "char_count": len(text),
+        "byte_count": len(text.encode("utf-8")),
+        "text": text,
     }
 
 

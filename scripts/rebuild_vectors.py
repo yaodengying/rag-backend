@@ -25,8 +25,15 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from pathlib import Path
 
 import httpx
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from app.core.net import LOOPBACK_IPV4  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -41,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="批量重建 failed 文档的向量")
     parser.add_argument(
         "--api",
-        default="http://127.0.0.1:8000/api/v1",
+        default=f"http://{LOOPBACK_IPV4}:8000/api/v1",
         help="后端 API 根路径",
     )
     parser.add_argument("--kb", default="", help="只处理某个知识库（默认全部）")

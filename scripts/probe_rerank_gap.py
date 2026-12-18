@@ -43,8 +43,9 @@ if str(PROJECT_ROOT) not in sys.path:
 import os  # noqa: E402
 
 os.chdir(PROJECT_ROOT)
+from app.core.net import NO_PROXY_LOCAL_FULL  # noqa: E402
 # Milvus 走 gRPC，全局代理会让它 502
-os.environ.setdefault("NO_PROXY", "localhost,127.0.0.1,::1")
+os.environ.setdefault("NO_PROXY", NO_PROXY_LOCAL_FULL)
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):

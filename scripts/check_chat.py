@@ -95,6 +95,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
+from app.core.net import LOOPBACK_IPV4  # noqa: E402
 from app.core.exceptions import (  # noqa: E402
     ConfigurationError,
     NotFoundError,
@@ -268,6 +269,12 @@ class FakeStore:
         before = len(self._rows)
         self._rows = [row for row in self._rows if row.doc_id != doc_id]
         return before - len(self._rows)
+
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        return sorted(
+            (row for row in self._rows if row.doc_id == doc_id),
+            key=lambda row: (row.chunk_index, row.id),
+        )
 
     def delete_by_kb(self, kb_id: str) -> int:
         before = len(self._rows)
@@ -983,7 +990,7 @@ def check_llm_adapter() -> None:
         lambda: llm.generate("s", "u"),
     )
 
-    llm = OpenAICompatibleLLM(base_url="http://127.0.0.1:1/v1", model=" ")
+    llm = OpenAICompatibleLLM(base_url=f"http://{LOOPBACK_IPV4}:1/v1", model=" ")
     expect_error(
         "model 未配置 → ConfigurationError",
         ConfigurationError,

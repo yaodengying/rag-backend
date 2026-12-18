@@ -47,7 +47,7 @@
 运行（必须用项目自己的 .venv，且 Milvus 容器已启动）：
     .venv\\Scripts\\python.exe scripts\\check_retrieval.py
 
-    需要本机 Milvus（默认 http://127.0.0.1:19530），**不需要 GPU 与 BGE 权重**
+    需要本机 Milvus（默认 http://<host>:19530），**不需要 GPU 与 BGE 权重**
     ——用确定性的假 embedder 与假重排器，让检查聚焦在检索编排逻辑本身。
     真实模型的端到端验证走 HTTP（见 README 的验证清单）。
 
@@ -66,8 +66,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 # settings 的 env_file 是相对路径，必须先切到项目根
 os.chdir(PROJECT_ROOT)
+from app.core.net import NO_PROXY_LOCAL  # noqa: E402
 # Milvus 走 gRPC，全局代理会把它拦成 502
-os.environ["NO_PROXY"] = os.environ.get("NO_PROXY", "") + ",localhost,127.0.0.1"
+os.environ["NO_PROXY"] = os.environ.get("NO_PROXY", "") + "," + NO_PROXY_LOCAL
 os.environ["no_proxy"] = os.environ["NO_PROXY"]
 
 for _stream in (sys.stdout, sys.stderr):
@@ -280,6 +281,9 @@ class RecordingStore:
 
     def delete_by_doc(self, doc_id: str) -> int:
         return self._inner.delete_by_doc(doc_id)
+
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        return self._inner.list_by_doc(doc_id)
 
     def delete_by_kb(self, kb_id: str) -> int:
         return self._inner.delete_by_kb(kb_id)

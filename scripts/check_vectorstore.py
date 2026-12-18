@@ -41,7 +41,7 @@
 运行（必须用项目自己的 .venv，且 Milvus 容器已启动）：
     .venv\\Scripts\\python.exe scripts\\check_vectorstore.py
 
-    需要本机 Milvus（默认 http://127.0.0.1:19530），不需要 GPU 与 BGE 权重
+    需要本机 Milvus（默认 http://<host>:19530），不需要 GPU 与 BGE 权重
     ——步骤层用的是**假** embedder，返回固定维度的确定性向量。
 
 退出码：0 全部通过；1 存在失败项。
@@ -61,8 +61,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 # settings 的 env_file 是相对路径，必须先切到项目根
 os.chdir(PROJECT_ROOT)
+from app.core.net import NO_PROXY_LOCAL  # noqa: E402
 # Milvus 走 gRPC，全局代理会把它拦成 502
-os.environ["NO_PROXY"] = os.environ.get("NO_PROXY", "") + ",localhost,127.0.0.1"
+os.environ["NO_PROXY"] = os.environ.get("NO_PROXY", "") + "," + NO_PROXY_LOCAL
 os.environ["no_proxy"] = os.environ["NO_PROXY"]
 
 for _stream in (sys.stdout, sys.stderr):
@@ -304,8 +305,20 @@ class FakeRepository:
     def get_document(self, doc_id: str) -> Document | None:
         return None
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = "") -> Document:
-        return Document(id=str(uuid.uuid4()), kb_id=kb_id, filename=filename)
+    def create_document(
+        self,
+        kb_id: str,
+        filename: str,
+        content_hash: str = "",
+        file_size: int = 0,
+    ) -> Document:
+        return Document(
+            id=str(uuid.uuid4()),
+            kb_id=kb_id,
+            filename=filename,
+            content_hash=content_hash,
+            file_size=file_size,
+        )
 
     def find_document_by_hash(self, kb_id: str, content_hash: str) -> Document | None:
         # 本脚本不测去重；端口要求实现，返回 None 表示"没查到重复"

@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.exceptions import KB_NOT_FOUND_MESSAGE, NotFoundError
 from app.domain.ports import ChunkRepositoryPort, VectorStorePort
-from app.services.mappers import document_to_dict
+from app.services.mappers import chunk_to_dict, document_to_dict
 
 if TYPE_CHECKING:
     from app.domain.ports import ConversationStorePort
@@ -161,6 +161,38 @@ class CollectionService:
         """
         self.ensure_exists(kb_id, owner_id)
         return [document_to_dict(doc) for doc in self._repository.list_documents(kb_id)]
+
+    def get_document(self, doc_id: str, owner_id: str) -> dict:
+        """取单个文档的元数据（仅限本人名下知识库中的文档）。
+
+        详情页独立成路由后需要按 doc_id 直接取元数据（刷新/直达链接时
+        不能再依赖列表页传过来的内存状态）。
+
+        Raises:
+            NotFoundError: 文档不存在，或其所属知识库不属于该账号
+        """
+        doc = self._repository.get_document(doc_id)
+        if doc is None:
+            raise NotFoundError(f"文档不存在：{doc_id}")
+        self.ensure_exists(doc.kb_id, owner_id)
+        return document_to_dict(doc)
+
+    def list_document_chunks(self, doc_id: str, owner_id: str) -> list[dict]:
+        """列出文档的切片详情（仅限本人名下知识库中的文档）。
+
+        与 `list_documents` 一样先做归属校验：切片正文属于敏感内容，
+        不校验的话拿到 doc_id 就能读别人文档的全文。
+
+        Raises:
+            NotFoundError: 文档不存在，或其所属知识库不属于该账号
+            RetrievalError: 向量库读取失败
+        """
+        doc = self._repository.get_document(doc_id)
+        if doc is None:
+            raise NotFoundError(f"文档不存在：{doc_id}")
+        self.ensure_exists(doc.kb_id, owner_id)
+        chunks = self._vector_store.list_by_doc(doc_id)
+        return [chunk_to_dict(chunk) for chunk in chunks]
 
     def delete_document(self, doc_id: str, owner_id: str) -> bool:
         """删除文档及其向量与原始文件（仅限本人名下知识库中的文档）。

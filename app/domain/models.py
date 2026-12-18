@@ -160,6 +160,8 @@ class Document:
         status: 处理状态
         chunk_count: 成功入库的片段数
         error: 失败原因（status=failed 时有值）
+        content_hash: 原始文件正文的 SHA-256（十六进制）；空串表示未计算
+        file_size: 原始文件字节数；0 表示未知（历史数据）
     """
 
     id: str
@@ -169,6 +171,8 @@ class Document:
     chunk_count: int = 0
     error: str = ""
     created_at: datetime | None = None
+    content_hash: str = ""
+    file_size: int = 0
 
 
 # 文档处理状态取值

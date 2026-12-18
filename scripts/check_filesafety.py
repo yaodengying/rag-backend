@@ -307,7 +307,9 @@ class _Repo:
     def find_document_by_hash(self, kb_id: str, content_hash: str):  # noqa: ANN201
         return None
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = ""):  # noqa: ANN201
+    def create_document(
+        self, kb_id: str, filename: str, content_hash: str = "", file_size: int = 0
+    ):  # noqa: ANN201
         self.created.append(filename)
         raise AssertionError("被检查拦下的文件不应该走到 create_document")
 

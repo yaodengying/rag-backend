@@ -42,11 +42,11 @@
     返回空串会让上层生成一条空回答，用户看到的是"页面卡住了"；
     显式抛 UpstreamError 才能在日志和响应里说清到底发生了什么。
 
-本地 Ollama 注意事项：
+本地模型服务注意事项：
     - 需先 `ollama serve` 并 `ollama pull <model>`；
     - api_key 任意非空字符串即可（见 Settings.llm_api_key_or_placeholder）；
-    - 若本机有全局 http_proxy，实测 httpx 会把 127.0.0.1 的连接交给本机代理
-      再转发回来，可以通；但把 localhost 加进 NO_PROXY 更稳妥
+    - 若本机有全局 http_proxy，实测 httpx 会把发往本机回环地址的连接交给
+      本机代理再转发回来，可以通；但把本机主机名加进 NO_PROXY 更稳妥
       （.env 里已有这一项）。
 """
 
@@ -58,6 +58,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.core.config import get_settings
+from app.core.net import LOCAL_HOSTS
 from app.core.exceptions import (
     AppError,
     ConfigurationError,
@@ -85,14 +86,14 @@ _TRUNCATION_REASONS: frozenset[str] = frozenset(
     {"length", "max_tokens", "max_output_tokens"}
 )
 
-# 不走代理的主机。本机后端（127.0.0.1:11434）必须放进 NO_PROXY，
+# 不走代理的主机。本机模型端点必须放进 NO_PROXY，
 # 否则全局代理会参与握手，表现为随机超时或 502。
 #
 # 只**追加**到已有的 NO_PROXY，不覆盖、更不删除 HTTP_PROXY：
 # 删除代理变量会让同一进程里其他出网请求（如 HuggingFace 下载）静默失去代理，
 # 那是一种"改一个模块、坏另一个模块"的副作用。云端端点不受影响——
 # NO_PROXY 只列出本机地址。
-_NO_PROXY_HOSTS = ("localhost", "127.0.0.1", "::1")
+_NO_PROXY_HOSTS = tuple(sorted(LOCAL_HOSTS))
 
 
 class OpenAICompatibleLLM:
@@ -120,7 +121,7 @@ class OpenAICompatibleLLM:
         """记录配置，不建立连接。
 
         Args:
-            base_url: 形如 http://127.0.0.1:11434/v1
+            base_url: 形如 http://<host>:11434/v1
             model: 模型名，如 qwen2:7b
             api_key: 本机 Ollama 传任意非空值
             temperature: 采样温度，事实型问答建议 0.1~0.3
@@ -350,7 +351,7 @@ class OpenAICompatibleLLM:
         return None
 
     @staticmethod
-    def _allow_localhost_bypass() -> None:
+    def _allow_local_bypass() -> None:
         """把本机地址并入 NO_PROXY（幂等，保留原有条目）。"""
         current = os.environ.get("NO_PROXY", "") or os.environ.get("no_proxy", "")
         entries = [item.strip() for item in current.split(",") if item.strip()]
@@ -369,14 +370,14 @@ class OpenAICompatibleLLM:
         if not self._base_url:
             raise ConfigurationError(
                 "LLM_BASE_URL 未配置；请在 .env 中指向 OpenAI 兼容端点，"
-                "例如 http://127.0.0.1:11434/v1"
+                "例如 http://<host>:11434/v1"
             )
         if not self._model:
             raise ConfigurationError("LLM_MODEL 未配置；例如 qwen2:7b")
 
         # 本机后端不该走代理。必须在 import langchain_openai 之前设置：
         # httpx 的代理配置在 ChatOpenAI 构造内部建 client 时读取。
-        self._allow_localhost_bypass()
+        self._allow_local_bypass()
 
         from langchain_openai import ChatOpenAI
 

@@ -27,7 +27,7 @@ from app.api.v1.auth import require_current_user, router_dependencies
 from app.schemas.auth import UserOut
 from app.core.config import get_settings
 from app.core.exceptions import ValidationError
-from app.schemas.document import DocumentOut
+from app.schemas.document import DocumentChunkOut, DocumentOut
 from app.services.collection_service import CollectionService
 from app.services.ingest_service import IngestService
 
@@ -152,6 +152,51 @@ async def upload_documents_batch(
 
     results = await service.ingest_batch(kb_id, payload, current_user.id)
     return [DocumentOut.model_validate(item) for item in results]
+
+
+@router.get(
+    "/documents/{doc_id}",
+    response_model=DocumentOut,
+    summary="文档详情",
+)
+async def get_document(
+    doc_id: str,
+    current_user: UserOut = Depends(require_current_user),
+    service: CollectionService = Depends(get_collection_service),
+) -> DocumentOut:
+    """取单个文档的元数据（详情页直达/刷新时用）。
+
+    Raises:
+        NotFoundError: 文档不存在或不属于当前账号（404）
+    """
+    return DocumentOut.model_validate(
+        service.get_document(doc_id, current_user.id)
+    )
+
+
+@router.get(
+    "/documents/{doc_id}/chunks",
+    response_model=list[DocumentChunkOut],
+    summary="查看文档切片详情",
+)
+async def list_document_chunks(
+    doc_id: str,
+    current_user: UserOut = Depends(require_current_user),
+    service: CollectionService = Depends(get_collection_service),
+) -> list[DocumentChunkOut]:
+    """按 chunk_index 升序返回文档的全部切片（正文完整，不截断）。
+
+    数据来自 Milvus 中该文档的向量记录（与检索命中的是同一份片段），
+    只读；文档尚未解析完成或已失败时返回空列表。
+
+    Raises:
+        NotFoundError: 文档不存在或不属于当前账号（404）
+        RetrievalError: 向量库读取失败（502）
+    """
+    return [
+        DocumentChunkOut.model_validate(item)
+        for item in service.list_document_chunks(doc_id, current_user.id)
+    ]
 
 
 @router.post(

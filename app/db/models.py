@@ -82,6 +82,8 @@ class DocumentRow(Base):
     # 向量分逐位相同、在 top_k 里互相挤占名额——那是"混合检索召回异常"的根源。
     # 空串表示"没算过"（历史数据、或调用方没传），不参与唯一约束。
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    # 原始文件字节数；0 表示未知（历史数据，或调用方没传）。
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=DOC_STATUS_PROCESSING
     )

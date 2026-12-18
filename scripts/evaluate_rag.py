@@ -47,9 +47,10 @@ if str(PROJECT_ROOT) not in sys.path:
 # .env、SQLite、uploads 都是相对路径 → 必须在项目根下运行。
 # 与其在加载失败时让用户猜，不如这里直接切过去（脚本专用，不影响被 import）。
 os.chdir(PROJECT_ROOT)
+from app.core.net import NO_PROXY_LOCAL_FULL  # noqa: E402
 
-# 本机有全局 http_proxy：裁判模型在 127.0.0.1:11434，走代理会多一跳甚至超时。
-for _host in ("localhost", "127.0.0.1", "::1"):
+# 本机有全局 http_proxy：裁判模型在本机端点，走代理会多一跳甚至超时。
+for _host in NO_PROXY_LOCAL_FULL.split(","):
     _current = os.environ.get("NO_PROXY", "")
     if _host not in _current:
         _current = f"{_current},{_host}".strip(",")

@@ -45,7 +45,22 @@ _ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 # 文本类：只有这几种扩展名走"看内容像不像文本"这条分支
 _TEXT_EXTENSIONS = frozenset({".txt", ".md"})
-
+# UTF-16 / UTF-32 的 BOM。**带这些前缀的文件必然含 NUL 字节**：
+# UTF-16LE 里任何一个码点 < 0x100 的字符（换行、数字、英文、半角标点）
+# 都写成「字符字节 + 0x00」，所以真实文本几乎必然触发 NUL 判据。
+#
+# 刻意**不含 UTF-8 的 BOM（EF BB BF）**：它本身不带 NUL，
+# 不需要豁免；留着那两条判据反而能拦住"加个 UTF-8 BOM 再塞二进制"的伪装。
+#
+# 顺序很重要：UTF-32 LE 的 BOM 前两个字节就是 UTF-16 LE 的 BOM，
+# 必须排在它前面，否则 32 位会被认成 16 位（bytes.startswith 按元组逐项匹配，
+# 命中任意一项即返回 True，所以这里靠的是"先长后短"的排列而非分支）。
+_UTF_BOMS: tuple[bytes, ...] = (
+    b"\xff\xfe\x00\x00",  # UTF-32 LE
+    b"\x00\x00\xfe\xff",  # UTF-32 BE
+    b"\xff\xfe",  # UTF-16 LE
+    b"\xfe\xff",  # UTF-16 BE
+)
 # 控制字符（排除 \t \n \r）。NUL 单独判：它几乎只出现在二进制里。
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # Windows 保留字符 + 路径分隔符，落盘前必须清掉（ingest 还会再清一次，
@@ -275,6 +290,18 @@ def _check_zip_expansion(
 
 
 def _check_text(filename: str, content: bytes) -> None:
+    if content.startswith(_UTF_BOMS):
+        # 带 BOM 的 UTF-16/32 **两条判据都要跳过**：
+        # NUL 判据会因半个字节为 0 命中；控制字符占比同理会飙到 50%。
+        #
+        # 为什么是"放行"而不是"在这里解码再判一次"：本模块的职责是**静态**
+        # 安全检查（花得起 O(1) 的量），"这份文本读不读得出来"属于加载层，
+        # 那边有编码候选表、有专属错误码，提示文案也对得上用户动作。
+        # 能不能入库由加载层判；真要拒，理由该是「编码无法识别」
+        # （corrupted_document，动作是另存为 UTF-8），
+        # 而不是「疑似二进制伪装」（unsafe_file，动作是别传了）——
+        # 两者给用户的下一步完全不同，这正是本模块的分类原则。
+        return
     if b"\x00" in content[:65536]:
         raise UnsafeFileError(
             f"{filename} 是文本扩展名但内容包含 NUL 字节——"

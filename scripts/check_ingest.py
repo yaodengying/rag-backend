@@ -189,6 +189,9 @@ class FakeVectorStore:
         self.deleted.append(doc_id)
         return 0
 
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        return [chunk for chunk in self.upserts[-1] if chunk.doc_id == doc_id] if self.upserts else []
+
 
 class MemoryRepository:
     """内存仓储：实现 ChunkRepositoryPort 的**全部**方法。
@@ -231,8 +234,20 @@ class MemoryRepository:
     def get_document(self, doc_id: str) -> Document | None:
         return self.documents.get(doc_id)
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = "") -> Document:
-        document = Document(id=str(uuid.uuid4()), kb_id=kb_id, filename=filename)
+    def create_document(
+        self,
+        kb_id: str,
+        filename: str,
+        content_hash: str = "",
+        file_size: int = 0,
+    ) -> Document:
+        document = Document(
+            id=str(uuid.uuid4()),
+            kb_id=kb_id,
+            filename=filename,
+            content_hash=content_hash,
+            file_size=file_size,
+        )
         self.documents[document.id] = document
         self.hashes[(kb_id, content_hash)] = document.id
         self.created.append(document.id)

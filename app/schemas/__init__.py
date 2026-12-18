@@ -17,7 +17,7 @@ from .collection import (
     KnowledgeBaseUpdate,
 )
 from .common import ErrorResponse, PageMeta
-from .document import DocumentOut, UploadResponse
+from .document import DocumentChunkOut, DocumentOut, UploadResponse
 
 __all__ = [
     "LoginRequest",
@@ -33,6 +33,7 @@ __all__ = [
     "KnowledgeBaseUpdate",
     "ErrorResponse",
     "PageMeta",
+    "DocumentChunkOut",
     "DocumentOut",
     "UploadResponse",
 ]

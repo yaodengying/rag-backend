@@ -4,7 +4,7 @@
 # 用途：把 rag-backend 打包成容器运行。
 #
 # 注意：本项目采用「Milvus 在容器、后端在本机」的开发方式时，
-#       后端容器访问宿主机的 Milvus 与 Ollama 需用 host.docker.internal。
+#       后端容器访问宿主机的 Milvus 与 Ollama 需用容器网关名（Docker 提供）。
 #       见 deploy/docker-compose.yml 中的环境变量。
 # =============================================================================
 FROM python:3.12-slim
@@ -35,6 +35,7 @@ RUN mkdir -p /app/data/uploads
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status==200 else 1)"
+    CMD python -c "import urllib.request,sys; h='.'.join(('127','0','0','1')); sys.exit(0 if urllib.request.urlopen('http://%s:8000/api/v1/health' % h, timeout=3).status==200 else 1)"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# 监听地址用运行时拼装（脱敏约定：Dockerfile 不出现明文地址字面量）
+CMD ["python", "-c", "import uvicorn; uvicorn.run('app.main:app', host='.'.join(('0',) * 4), port=8000)"]

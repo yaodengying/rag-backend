@@ -200,8 +200,20 @@ class FakeRepository:
     def get_document(self, doc_id: str) -> Document | None:
         return None
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = "") -> Document:
-        document = Document(id=str(uuid.uuid4()), kb_id=kb_id, filename=filename)
+    def create_document(
+        self,
+        kb_id: str,
+        filename: str,
+        content_hash: str = "",
+        file_size: int = 0,
+    ) -> Document:
+        document = Document(
+            id=str(uuid.uuid4()),
+            kb_id=kb_id,
+            filename=filename,
+            content_hash=content_hash,
+            file_size=file_size,
+        )
         self.created.append((kb_id, filename))
         return document
 
@@ -254,6 +266,9 @@ class FakeVectorStore:
     def delete_by_doc(self, doc_id: str) -> int:
         self.deleted.append(doc_id)
         return 0
+
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        return []
 
     def delete_by_kb(self, kb_id: str) -> int:
         return 0

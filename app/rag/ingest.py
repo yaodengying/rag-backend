@@ -123,7 +123,7 @@ class IngestionPipeline:
         # 步骤 1：登记元数据。kb 不存在时在这里就抛 NotFoundError，
         # 此时尚未落盘、未写向量，无需清理。
         document = self._repository.create_document(
-            kb_id, filename, content_hash=content_hash
+            kb_id, filename, content_hash=content_hash, file_size=len(content)
         )
 
         try:

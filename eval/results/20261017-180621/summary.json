@@ -8,7 +8,7 @@
   },
   "config": {
     "llm_model": "qwen2:7b",
-    "llm_base_url": "http://127.0.0.1:11434/v1",
+    "llm_base_url": "http://<host>:11434/v1",
     "embedding_model": "bge-large-zh-v1.5",
     "embedding_device": "cpu",
     "rerank_enabled": true,

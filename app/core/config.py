@@ -37,6 +37,8 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.net import LOOPBACK_IPV4, LOCAL_HOST_NAME
+
 # 召回/重排条数的服务端硬上限。**请求体 schema 与服务层共用这两个数**：
 # 若 HTTP 允许 100、服务层却按 50 处理，同一个请求走接口与走脚本会拿到
 # 不同的条数，而这种差异只会在排查"为什么少了两条"时才被发现。
@@ -63,10 +65,12 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     debug: bool = True
     log_level: str = "INFO"
-    cors_origins: str = "http://localhost:5173,http://localhost:3000"
+    cors_origins: str = ",".join(
+        (f"http://{LOCAL_HOST_NAME}:5173", f"http://{LOCAL_HOST_NAME}:3000")
+    )
 
     # ---------- Milvus ----------
-    milvus_host: str = "127.0.0.1"
+    milvus_host: str = LOOPBACK_IPV4
     milvus_port: int = 19530
     milvus_user: str = ""
     milvus_password: str = ""
@@ -328,7 +332,7 @@ class Settings(BaseSettings):
     langsmith_log_errors: bool = True
 
     # ---------- 会话（多轮对话历史，Redis） ----------
-    # Redis 连接串，如 redis://127.0.0.1:6379/0。
+    # Redis 连接串，如 redis://<host>:6379/0。
     # 与机器/部署相关 → 类默认留空，只从 .env / 环境变量读。
     # **留空不拦启动**（与 LLM/权重那类必填项不同）：会话历史是增强能力，
     # 缺了它问答链路照常工作（历史退回请求体传入、接口层不持久化），
@@ -375,6 +379,33 @@ class Settings(BaseSettings):
     # （scripts/check_loading.py 有断言，避免"能上传不能加载"）。
     upload_allowed_extensions: str = ".pdf,.docx,.txt,.md,.pptx"
 
+    # ---------- PDF 版面感知解析（MinerU）----------
+    # basic  = 旧的 PyPDFLoader 逐页纯文本（无版面信息）
+    # mineru = 调用本地 MinerU API：版面检测 + 阅读顺序 + 标题层级 + 表格/公式 + OCR
+    pdf_parse_mode: str = "basic"
+    # MinerU 3.x API 地址（如 http://127.0.0.1:8001）。pdf_parse_mode=mineru 时必填
+    mineru_api_url: str = ""
+    # 推理后端：pipeline（CPU/GPU 流水线，显存占用小）/ vlm-engine / hybrid-engine
+    # 注意：8GB 显存下 hybrid-engine 会把 VLM 一起加载，容易 OOM，默认用 pipeline
+    mineru_backend: str = "pipeline"
+    # 解析方式（MinerU parse_method）：
+    #   auto = 每份 PDF 自动判定（文字版直接抽文本，扫描件自动启用 OCR）
+    #   ocr  = 强制 OCR（混合文档夹扫描页、或 auto 判成文字版导致扫描页为空时用）
+    #   txt  = 强制只抽文本层（不跑 OCR，最快，纯扫描页会没有文字）
+    mineru_parse_method: str = "auto"
+    # 单份 PDF 解析超时（秒）。版面分析 + OCR 比纯文本抽取慢，按页数留足
+    mineru_timeout_seconds: float = 180.0
+    # 语言列表（MinerU lang_list）：ch / en / ch,en 等，逗号分隔
+    mineru_lang_list: str = "ch"
+    # 表格结构还原 / 公式识别 / 图片区域分析（开启会略慢）
+    mineru_table_enable: bool = True
+    mineru_formula_enable: bool = True
+    mineru_image_analysis: bool = True
+    # MinerU 不可用或解析失败时是否回退 PyPDFLoader。
+    # true  = 服务降级但上传不中断（日志会 WARNING，Document 元数据 parser=pypdf）
+    # false = 直接报错，适合要求全部 PDF 必须版面感知解析的环境
+    mineru_fallback: bool = True
+
     # ---------- 持久化 ----------
     sqlite_path: str = "./data/rag.db"
 
@@ -403,7 +434,7 @@ class Settings(BaseSettings):
 
     @property
     def milvus_uri(self) -> str:
-        """Milvus 连接串，形如 http://127.0.0.1:19530。"""
+        """Milvus 连接串，形如 http://<host>:19530。"""
         return f"http://{self.milvus_host}:{self.milvus_port}"
 
     @property
@@ -468,7 +499,7 @@ class Settings(BaseSettings):
         # ① 必填项：类默认值为空，必须由 .env / 环境变量提供
         if not self.llm_base_url.strip():
             problems.append(
-                "缺少 LLM_BASE_URL — OpenAI 兼容端点，如 http://127.0.0.1:11434/v1"
+                "缺少 LLM_BASE_URL — OpenAI 兼容端点，如 http://<host>:11434/v1"
             )
         if not self.llm_model.strip():
             problems.append("缺少 LLM_MODEL — 模型名，如 qwen2:7b")
@@ -636,6 +667,31 @@ class Settings(BaseSettings):
             )
         if self.max_pdf_pages <= 0:
             problems.append(f"MAX_PDF_PAGES 必须为正整数 — 当前 {self.max_pdf_pages}")
+        if self.pdf_parse_mode not in {"basic", "mineru"}:
+            problems.append(
+                "PDF_PARSE_MODE 只能是 basic / mineru — "
+                f"当前 {self.pdf_parse_mode!r}"
+            )
+        if self.mineru_parse_method not in {"auto", "ocr", "txt"}:
+            problems.append(
+                "MINERU_PARSE_METHOD 只能是 auto / ocr / txt — "
+                f"当前 {self.mineru_parse_method!r}"
+            )
+        if self.mineru_timeout_seconds <= 0:
+            problems.append(
+                "MINERU_TIMEOUT_SECONDS 必须大于 0 — "
+                f"当前 {self.mineru_timeout_seconds}"
+            )
+        if self.pdf_parse_mode == "mineru" and not self.mineru_api_url.strip():
+            problems.append(
+                "PDF_PARSE_MODE=mineru 时必须配置 MINERU_API_URL（如 http://127.0.0.1:8001）"
+            )
+        if self.pdf_parse_mode == "mineru" and self.mineru_api_url.strip() and not (
+            self.mineru_api_url.strip().startswith(("http://", "https://"))
+        ):
+            problems.append(
+                f"MINERU_API_URL 必须是以 http:// 或 https:// 开头的地址 — 当前 {self.mineru_api_url!r}"
+            )
         if self.max_zip_entries <= 0:
             problems.append(f"MAX_ZIP_ENTRIES 必须为正整数 — 当前 {self.max_zip_entries}")
         if self.max_zip_uncompressed_mb <= 0:

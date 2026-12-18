@@ -166,6 +166,12 @@ class Database:
                     "NOT NULL DEFAULT ''"
                 )
                 logger.info("已为 documents 表补充 content_hash 列（用于阻止重复入库）")
+            if "file_size" not in columns:
+                conn.exec_driver_sql(
+                    "ALTER TABLE documents ADD COLUMN file_size INTEGER "
+                    "NOT NULL DEFAULT 0"
+                )
+                logger.info("已为 documents 表补充 file_size 列（原始文件字节数）")
 
             try:
                 conn.exec_driver_sql(

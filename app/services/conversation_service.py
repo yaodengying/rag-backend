@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # 未配置 REDIS_URL 时，会话接口统一报这一句——失败面收敛，运维一眼知道缺什么
 _NOT_CONFIGURED = (
     "会话存储未配置（环境变量 REDIS_URL 为空）——"
-    "请在 .env 中配置（如 redis://127.0.0.1:6379/0）后重启服务"
+    "请在 .env 中配置（如 redis://<host>:6379/0）后重启服务"
 )
 
 

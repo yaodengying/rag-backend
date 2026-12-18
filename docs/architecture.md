@@ -243,7 +243,7 @@ Milvus 报错时给的是字节数（`length: 90000, max length: 65535`），实
 
 | 格式 | 加载器 | 理由 |
 |---|---|---|
-| `.pdf` | `PyPDFLoader(mode="page")` | pypdf 逐页提取，页码天然准确；`mode` 显式写出，不依赖默认值 |
+| `.pdf` | MinerU 版面感知（`app/infrastructure/pdf_layout.py`，`PDF_PARSE_MODE=mineru`）或 `PyPDFLoader(mode="page")` | MinerU 做版面检测/阅读顺序/标题层级/表格公式/OCR；不可用时按 `MINERU_FALLBACK` 回退 pypdf 逐页提取 |
 | `.docx` | `Docx2txtLoader` | 段落与**表格单元格**都抽取（实测不丢），比手写 python-docx 遍历更省事 |
 | `.txt` / `.md` | `TextLoader` | 编码由我们判定后**显式传入**（理由见第 8 节陷阱表） |
 | `.pptx` | 自研 `PptxLoader`（继承 `langchain_core.document_loaders.BaseLoader`） | 见下 |
@@ -430,7 +430,7 @@ Milvus 的 `chinese` 分析器（jieba）把"的/了/是"也当普通词元，�
 
 | 陷阱 | 现象 | 对策 |
 |---|---|---|
-| 全局 HTTP 代理 | pymilvus 走 gRPC，被代理拦成 `502`，报 `HTTP proxy returned response code 502` | 设 `NO_PROXY=localhost,127.0.0.1` |
+| 全局 HTTP 代理 | pymilvus 走 gRPC，被代理拦成 `502`，报 `HTTP proxy returned response code 502` | 设 `NO_PROXY=<本机回环地址列表>` |
 | 分块过大 | 检索永远无结果 | 中文 `CHUNK_SIZE` 用 150~300；长块会同时稀释相似度与重排得分 |
 | torch 与 transformers 版本 | `AttributeError: module 'torch' has no attribute 'accelerator'` | `transformers>=5` 需要 `torch>=2.6`。本项目不直接钉 torch——它由 FlagEmbedding 传递引入，钉了反而互相打架 |
 | FlagEmbedding 靠目录名查映射表 | 自定义目录名的权重抛 `ValueError: Model name 'xxx' not found in the model mapping` | 适配器捕获后退回 `model_class="encoder-only-base"`；或把权重目录名改成官方名（如 `bge-large-zh-v1.5`） |
@@ -670,6 +670,6 @@ Milvus 的 `chinese` 分析器（jieba）把"的/了/是"也当普通词元，�
 ### 10.4 一处主动加固
 
 `vectorstore.py` 在连接 Milvus 前会检查 URI 是否为本机地址，
-是则把 `127.0.0.1` / `localhost` 补进 `NO_PROXY` 并打一条 warning。
+是则把本机回环地址补进 `NO_PROXY` 并打一条 warning。
 第 8 节的代理陷阱在实际使用中太容易踩（表现是一条不可读的 502），
 值得在代码里兜一层，而不是只写在文档里靠人记得设环境变量。

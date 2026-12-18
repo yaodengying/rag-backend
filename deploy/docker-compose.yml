@@ -37,20 +37,20 @@ services:
       - "8000:8000"
     environment:
       APP_ENV: local
-      # 容器访问宿主机服务：Windows / macOS 下用 host.docker.internal
-      MILVUS_HOST: host.docker.internal
+      # 容器访问宿主机服务：地址从 .env 读取（不在编排文件里写死）
+      MILVUS_HOST: ${MILVUS_HOST_HOST:?请在 .env 中设置 MILVUS_HOST_HOST（容器内访问宿主机 Milvus 的地址）}
       MILVUS_PORT: 19530
-      # 注意：容器内的 host.docker.internal 与服务端的 127.0.0.1 不是一回事，
+      # 注意：容器内访问宿主机用的是网关名，与服务端直连时的回环地址不是一回事，
       # 故这里不直接复用 .env 的 LLM_BASE_URL，而是按同一主机名重写。
-      LLM_BASE_URL: ${LLM_BASE_URL_HOST:?请在 .env 中设置 LLM_BASE_URL_HOST（如 http://host.docker.internal:11434/v1）}
+      LLM_BASE_URL: ${LLM_BASE_URL_HOST:?请在 .env 中设置 LLM_BASE_URL_HOST（容器内访问宿主机 LLM 服务的端点）}
       LLM_MODEL: ${LLM_MODEL:?请在 .env 中设置 LLM_MODEL（如 qwen2:7b）}
       # 模型权重挂载进容器后的路径，见下方 volumes
       EMBEDDING_MODEL_PATH: /models/bge-large-zh-v1.5
       RERANK_MODEL_PATH: /models/bge-reranker-base
       # 权重已在本机，禁止联网拉取
       HF_HUB_OFFLINE: "1"
-      # Milvus 走 gRPC，若宿主机有全局代理必须放行
-      NO_PROXY: localhost,127.0.0.1,host.docker.internal
+      # Milvus 走 gRPC，若宿主机有全局代理必须放行本机地址与容器网关名
+      NO_PROXY: ${NO_PROXY:?请在 .env 中设置 NO_PROXY（容器内不做代理的主机列表）}
       SQLITE_PATH: /app/data/rag.db
       UPLOAD_DIR: /app/data/uploads
       # 令牌签名密钥：容器内必须显式传入，缺了服务会拒绝启动

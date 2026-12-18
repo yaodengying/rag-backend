@@ -330,9 +330,9 @@ rag-backend/
 |---|---|---|---|
 | 操作系统 | Windows 10/11（Linux/macOS 同理，路径改一下） | Windows Server | — |
 | Python | **3.14.x**（依赖按此实测） | `<python-install-dir>` | `python -V` |
-| Milvus | **v3.0.2** standalone（需 etcd + minio） | `<milvus-compose-dir>` | `curl http://127.0.0.1:9091/healthz` |
-| Redis | 7.x（会话历史；不装也能跑，只是 `/conversations` 报 503） | `127.0.0.1:6379` | `redis-cli -a *** ping` |
-| Ollama | 任意 OpenAI 兼容后端 | `127.0.0.1:11434`，模型 `qwen2:7b` | `curl http://127.0.0.1:11434/api/tags` |
+| Milvus | **v3.0.2** standalone（需 etcd + minio） | `<milvus-compose-dir>` | `curl http://<host>:9091/healthz` |
+| Redis | 7.x（会话历史；不装也能跑，只是 `/conversations` 报 503） | `<host>:6379` | `redis-cli -a *** ping` |
+| Ollama | 任意 OpenAI 兼容后端 | `<host>:11434`，模型 `qwen2:7b` | `curl http://<host>:11434/api/tags` |
 | BGE 权重 | `bge-large-zh-v1.5`、`bge-reranker-base` 的**权重目录**（含 `config.json`） | `<models-dir>\...` | 目录里必须有 `config.json` + `pytorch_model.bin`/`.safetensors` |
 
 > 权重目录**不是** Ollama 的 `manifests` 目录，也**不是** `models--xxx` 这种 HF 缓存符号链接目录。
@@ -369,7 +369,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # 生成 AUTH_SEC
 
 | 变量 | 说明 | 示例 |
 |---|---|---|
-| `LLM_BASE_URL` | OpenAI 兼容端点 | `http://127.0.0.1:11434/v1` |
+| `LLM_BASE_URL` | OpenAI 兼容端点 | `http://<host>:11434/v1` |
 | `LLM_MODEL` | 模型名 | `qwen2:7b` |
 | `EMBEDDING_MODEL_PATH` | BGE 向量权重**目录** | `<models-dir>\bge-large-zh-v1.5` |
 | `RERANK_MODEL_PATH` | 重排权重目录（`RERANK_ENABLED=true` 时必填） | `<models-dir>\bge-reranker-base` |
@@ -414,7 +414,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # 生成 AUTH_SEC
 
 ```powershell
 cd <项目根目录>                    # cwd 必须是项目根：.env 按相对路径加载
-$env:NO_PROXY = "localhost,127.0.0.1,::1"
+$env:NO_PROXY = "<本机回环地址列表>"
 .\.venv\Scripts\python.exe scripts\dev.py --port 8000       # 推荐：自带确定性热重载
 ```
 
@@ -437,9 +437,9 @@ $env:NO_PROXY = "localhost,127.0.0.1,::1"
 
 | 地址 | 说明 |
 |---|---|
-| http://127.0.0.1:8000/docs | Swagger 交互文档 |
-| http://127.0.0.1:8000/api/v1/health | 存活检查 |
-| http://127.0.0.1:8000/api/v1/ready | 就绪检查（探测 Milvus 与权重目录） |
+| http://<host>:8000/docs | Swagger 交互文档 |
+| http://<host>:8000/api/v1/health | 存活检查 |
+| http://<host>:8000/api/v1/ready | 就绪检查（探测 Milvus 与权重目录） |
 
 > `NO_PROXY` 不建议省：本机若有全局 `http_proxy`，pymilvus 的 gRPC 会被代理拦成 502。
 
@@ -450,15 +450,15 @@ docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
 ```
 
 `--env-file .env` 是必须的：compose 默认在 `deploy/` 下找 `.env`，找不到根目录那份。
-容器内的 `127.0.0.1` 是容器自己，访问宿主机 Ollama 要用 `LLM_BASE_URL_HOST`
-（`http://host.docker.internal:11434/v1`）。变量缺失时 compose 会直接报错退出，
+容器内的回环地址（<host>）是容器自己，访问宿主机服务要用 `LLM_BASE_URL_HOST` /
+`MILVUS_HOST_HOST`（值为 Docker 提供的容器网关名）。变量缺失时 compose 会直接报错退出，
 不会起一个检索链路已失效的容器。
 
 ### 4.7 首次部署验收（5 步，全绿再算成功）
 
 ```powershell
 # 1. 就绪探针
-curl -s http://127.0.0.1:8000/api/v1/ready
+curl -s http://<host>:8000/api/v1/ready
 
 # 2. 离线自检（不依赖 Milvus/BGE/Ollama，秒级）
 .\.venv\Scripts\python.exe scripts\check_chat.py
@@ -570,10 +570,10 @@ Redis 会话是 TTL 数据，都不备。完整说明（一致性原理、恢复
 
 | 现象 | 最可能的原因 | 处置 |
 |---|---|---|
-| `无法连接 Milvus（http://127.0.0.1:19530）` | 容器没起，或全局代理拦了 gRPC | `docker compose ps`；设 `NO_PROXY=localhost,127.0.0.1,::1` |
+| `无法连接 Milvus（http://<host>:19530）` | 容器没起，或全局代理拦了 gRPC | `docker compose ps`；设 `NO_PROXY=<本机回环地址列表>` |
 | 启动即失败，报维度不符 | 换了 embedding 模型但没重建 collection | `init_milvus.py --recreate --yes` |
 | 启动报"collection 缺少 xxx 字段" | 旧 schema（没有 `sparse` / analyzer） | 同上重建；`ensure_collection()` **不会**静默重建 |
-| `/conversations` 报 503 | 没配 `REDIS_URL` | 填 `redis://[:密码@]127.0.0.1:6379/0` |
+| `/conversations` 报 503 | 没配 `REDIS_URL` | 填 `redis://[:密码@]<host>:6379/0` |
 | 问答 502 | 上游 LLM 挂了 / 地址错 | 看日志里的 `UpstreamError` detail；确认 `LLM_BASE_URL` |
 | 问答 504 | 模型太慢或超时太短 | 调 `LLM_TIMEOUT`，`RERANK_TOP_N` 降一点 |
 | 有资料却拒答 | 重排把候选全判低分（`RERANK_MIN_SCORE` 是硬过滤，且 logits 随语料漂） | `/search?debug=true` 看 `rerank_score`，用 `scripts/probe_rerank_gap.py` 重标 |
@@ -616,28 +616,28 @@ Redis 会话是 TTL 数据，都不备。完整说明（一致性原理、恢复
 
 ```powershell
 # ① 建库
-curl -s -X POST http://127.0.0.1:8000/api/v1/knowledge-bases `
+curl -s -X POST http://<host>:8000/api/v1/knowledge-bases `
   -H "Content-Type: application/json" -d "@kb.json"
 #   kb.json: {"name":"售后制度","description":"客服与售后文档"}
 
 # ② 上传（单文件 201；批量 200 逐文件成败）
-curl -s -X POST "http://127.0.0.1:8000/api/v1/knowledge-bases/<kb_id>/documents" `
+curl -s -X POST "http://<host>:8000/api/v1/knowledge-bases/<kb_id>/documents" `
   -F "file=@D:\docs\售后服务制度.pdf"
 
 # ③ 看文档状态：processing → ready（或 failed + error）
-curl -s "http://127.0.0.1:8000/api/v1/knowledge-bases/<kb_id>/documents"
+curl -s "http://<host>:8000/api/v1/knowledge-bases/<kb_id>/documents"
 
 # ④ 只检索不生成，带两路明细（调参用）
-curl -s -X POST "http://127.0.0.1:8000/api/v1/knowledge-bases/<kb_id>/search" `
+curl -s -X POST "http://<host>:8000/api/v1/knowledge-bases/<kb_id>/search" `
   -H "Content-Type: application/json" -d "@search.json"
 #   search.json: {"query":"售后工单多久响应","debug":true,"top_k":4}
 
 # ⑤ 问答（非流式，带 citations）
-curl -s -X POST http://127.0.0.1:8000/api/v1/chat `
+curl -s -X POST http://<host>:8000/api/v1/chat `
   -H "Content-Type: application/json" -d "@q.json"
 
 # ⑥ 流式问答
-curl -N -X POST http://127.0.0.1:8000/api/v1/chat/stream `
+curl -N -X POST http://<host>:8000/api/v1/chat/stream `
   -H "Content-Type: application/json" -d "@q.json"
 #   q.json: {"kb_id":"<kb_id>","question":"售后工单要求多久内首次响应？","enable_retry":false}
 ```
@@ -745,10 +745,10 @@ data: {"type":"done","answer":"无法从知识库中找到与该问题相关的�
 
 ```powershell
 # 1) 看失败原因（error 里的方括号就是 code）
-curl.exe -s "http://127.0.0.1:8000/api/v1/knowledge-bases/<kb_id>/documents"
+curl.exe -s "http://<host>:8000/api/v1/knowledge-bases/<kb_id>/documents"
 
 # 2) 修好依赖（或换掉 uploads 里那份坏文件）后原地重试
-curl.exe -s -X POST "http://127.0.0.1:8000/api/v1/documents/<doc_id>/reprocess"
+curl.exe -s -X POST "http://<host>:8000/api/v1/documents/<doc_id>/reprocess"
 # -> 200 {"id":"<同一个 doc_id>","status":"ready","chunk_count":4,"error":""}
 ```
 
@@ -800,35 +800,35 @@ curl.exe -s -X POST "http://127.0.0.1:8000/api/v1/documents/<doc_id>/reprocess"
 
 ```powershell
 # 首轮不带 conversation_id，服务端生成并回传
-curl -s -X POST http://127.0.0.1:8000/api/v1/chat -H "Content-Type: application/json" `
+curl -s -X POST http://<host>:8000/api/v1/chat -H "Content-Type: application/json" `
   -d "@q1.json"        # {"kb_id":"...","question":"售后工单多久响应？"}
 
 # 第二轮带上它，服务端自动读历史进提示词
 #   q2.json: {"kb_id":"...","conversation_id":"<上一步返回的>","question":"那复杂问题呢？"}
-curl -s -X POST http://127.0.0.1:8000/api/v1/chat -H "Content-Type: application/json" -d "@q2.json"
+curl -s -X POST http://<host>:8000/api/v1/chat -H "Content-Type: application/json" -d "@q2.json"
 
 # 会话列表 / 详情（assistant 消息带 文件名+页码）/ 删除（幂等，204）
-curl -s "http://127.0.0.1:8000/api/v1/conversations?kb_id=<kb_id>&keyword=工单"
-curl -s "http://127.0.0.1:8000/api/v1/conversations/<id>"
-curl -s -X DELETE "http://127.0.0.1:8000/api/v1/conversations/<id>"
+curl -s "http://<host>:8000/api/v1/conversations?kb_id=<kb_id>&keyword=工单"
+curl -s "http://<host>:8000/api/v1/conversations/<id>"
+curl -s -X DELETE "http://<host>:8000/api/v1/conversations/<id>"
 ```
 
 ### 5.7 登录（只发令牌，不校验）
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\create_user.py your-name --display-name 你的名字
-curl -s -X POST http://127.0.0.1:8000/api/v1/auth/login -H "Content-Type: application/json" `
+curl -s -X POST http://<host>:8000/api/v1/auth/login -H "Content-Type: application/json" `
   -d "@login.json"     # {"username":"your-name","password":"..."}
 
 # 正向验证：带上令牌，业务接口 200
-curl -i http://127.0.0.1:8000/api/v1/knowledge-bases `
+curl -i http://<host>:8000/api/v1/knowledge-bases `
   -H "Authorization: Bearer <access_token>"
 
 # 反向验证「鉴权已生效」：不带令牌 → 401（白名单只有 /health、/auth/login、/auth/register）
-curl -i http://127.0.0.1:8000/api/v1/knowledge-bases
+curl -i http://<host>:8000/api/v1/knowledge-bases
 
 # 令牌是否还有效：前端启动时用它做校验
-curl -i http://127.0.0.1:8000/api/v1/auth/me -H "Authorization: Bearer <access_token>"
+curl -i http://<host>:8000/api/v1/auth/me -H "Authorization: Bearer <access_token>"
 ```
 
 ---
@@ -1050,6 +1050,8 @@ RAGAS 的正确装法（**不要** `pip install ragas`，它会把 `openai` 与 
 | GET / POST | `/api/v1/knowledge-bases/{kb_id}/documents` | 文档列表 / 上传单个（201） |
 | POST | `/api/v1/knowledge-bases/{kb_id}/documents/batch` | 批量上传（200，逐文件成败） |
 | POST | `/api/v1/documents/{doc_id}/reprocess` | 重试失败的文档（复用已落盘原件，doc_id 不变） |
+| GET | `/api/v1/documents/{doc_id}` | 文档详情（元数据，详情页直达/刷新用） |
+| GET | `/api/v1/documents/{doc_id}/chunks` | 查看文档切片详情（按 `chunk_index` 升序，正文完整不截断） |
 | DELETE | `/api/v1/documents/{doc_id}` | 删除文档（连带向量与原文件） |
 | POST | `/api/v1/knowledge-bases/{kb_id}/search` | 混合检索（`debug=true` 出逐路明细） |
 | POST | `/api/v1/chat` | RAG 问答（非流式，带 citations + `grounding` 接地性核验报告） |

@@ -52,6 +52,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
+from app.core.net import LOOPBACK_IPV4  # noqa: E402
 from app.core.exceptions import (  # noqa: E402
     AppError,
     NotFoundError,
@@ -410,7 +411,7 @@ def _redis_available() -> bool:
 def _settings_redis_url() -> str:
     from app.core.config import get_settings
 
-    return get_settings().redis_url.strip() or "redis://127.0.0.1:6379/0"
+    return get_settings().redis_url.strip() or f"redis://{LOOPBACK_IPV4}:6379/0"
 
 
 def check_redis_store() -> bool:

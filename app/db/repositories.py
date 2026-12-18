@@ -65,6 +65,8 @@ def _doc_to_domain(row: DocumentRow) -> Document:
         chunk_count=row.chunk_count,
         error=row.error,
         created_at=_to_dt(row.created_at),
+        content_hash=row.content_hash or "",
+        file_size=int(row.file_size or 0),
     )
 
 
@@ -264,8 +266,16 @@ class SqlAlchemyChunkRepository:
             row = session.scalars(stmt).first()
             return _doc_to_domain(row) if row is not None else None
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = "") -> Document:
+    def create_document(
+        self,
+        kb_id: str,
+        filename: str,
+        content_hash: str = "",
+        file_size: int = 0,
+    ) -> Document:
         """登记文档，status=processing。
+
+        `file_size` 为原始文件字节数（0 表示未知/未传）。
 
         Raises:
             NotFoundError: kb_id 不存在
@@ -276,6 +286,7 @@ class SqlAlchemyChunkRepository:
             kb_id=kb_id,
             filename=filename,
             content_hash=content_hash[:64],
+            file_size=max(0, int(file_size)),
             status=DOC_STATUS_PROCESSING,
             chunk_count=0,
             error="",

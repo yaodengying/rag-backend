@@ -53,6 +53,12 @@ from pathlib import Path
 
 import watchfiles
 
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from app.core.net import LOCAL_HOST_NAME, LOOPBACK_IPV4, LOOPBACK_IPV6  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_WATCH = ("app", ".env")
 
@@ -64,7 +70,7 @@ def _ensure_no_proxy() -> None:
     创建阶段就要用（子进程继承环境变量）。
     """
     current = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
-    wanted = ["127.0.0.1", "localhost", "::1"]
+    wanted = [LOOPBACK_IPV4, LOCAL_HOST_NAME, LOOPBACK_IPV6]
     parts = [item.strip() for item in current.split(",") if item.strip()]
     missing = [item for item in wanted if item not in parts]
     if missing:
@@ -123,7 +129,7 @@ def _stop(proc: subprocess.Popen, grace: float = 3.0) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="带确定性热重载的开发服务器")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default=LOOPBACK_IPV4)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
         "--watch",

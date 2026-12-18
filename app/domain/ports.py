@@ -176,6 +176,18 @@ class VectorStorePort(Protocol):
         """删除某文档的全部片段。"""
         ...
 
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        """列出某文档的全部片段（按 chunk_index 升序）。
+
+        用于「切片详情」展示：向量库是片段正文的权威存储之一，
+        不截断正文。无片段返回空列表。
+
+        Raises:
+            ValidationError: doc_id 格式非法
+            RetrievalError: 向量库读取失败
+        """
+        ...
+
     def delete_by_kb(self, kb_id: str) -> int:
         """删除某知识库的全部片段。"""
         ...
@@ -292,11 +304,18 @@ class ChunkRepositoryPort(Protocol):
         """
         ...
 
-    def create_document(self, kb_id: str, filename: str, content_hash: str = "") -> Document:
+    def create_document(
+        self,
+        kb_id: str,
+        filename: str,
+        content_hash: str = "",
+        file_size: int = 0,
+    ) -> Document:
         """登记文档（status=processing）。
 
         `content_hash` 是正文 SHA-256，用于阻止同一份内容重复入库；
         空串表示调用方不参与去重（历史数据/脚本）。
+        `file_size` 是原始文件字节数（0 表示未知/未传）。
         """
         ...
 

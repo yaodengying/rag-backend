@@ -54,10 +54,32 @@
 
 | 格式             | 加载器                         | `metadata["page"]` | 映射后 `page_no`  |
 | -------------- | --------------------------- | ------------------ | -------------- |
-| `.pdf`         | `PyPDFLoader(mode="page")`  | 0 起整数              | `page + 1`（准确） |
+| `.pdf`         | MinerU 版面感知（`PDF_PARSE_MODE=mineru`）或 `PyPDFLoader(mode="page")` | 0 起整数              | `page + 1`（准确） |
 | `.pptx`        | 自研 `PptxLoader(BaseLoader)` | 0 起整数              | `page + 1`（准确） |
 | `.docx`        | `Docx2txtLoader`            | 无                  | 恒为 1           |
 | `.txt` / `.md` | `TextLoader(encoding=显式)`   | 无                  | 恒为 1           |
+
+**PDF 版面感知解析（`app/infrastructure/pdf_layout.py`）**
+
+`.env` 里 `PDF_PARSE_MODE=mineru` 时，PDF 走本地 MinerU 3.x API（`POST /file_parse`），
+不再用 PyPDFLoader 的纯字符流抽取：
+
+- **解决什么**：PyPDFLoader 按字符流输出，双栏/多栏会左右交错、标题正文表格混成一段、
+  扫描件抽不出字；MinerU 做版面检测 → 阅读顺序重排 → 表格还原 HTML → 公式 LaTeX → OCR。
+- **每页一个 `Document`**：`content_list` 按 `page_idx` 分组渲染，`page` 仍保持 0 起，
+  `parsing.py` 的 `+1` 规则不变；空页保留空文本占位，页码不串位。
+- **语义渲染**：`text_level=N` 输出 `#`×N 的 Markdown 标题；表格转为表题 + 管道表格 + 表注；
+  公式 `$$...$$`；图片保留图注；列表/代码按块输出；页眉、页脚、印刷页码、页边批注丢弃；
+  页内相邻重复块去重；块之间空行分隔（切分器优先按段落切）。
+- **配置**：`MINERU_API_URL`、`MINERU_BACKEND`（8GB 显存用 `pipeline`，`hybrid-engine` 易 OOM）、
+  `MINERU_PARSE_METHOD`（`auto` 自动判定文字版/扫描件、`ocr` 强制 OCR、`txt` 只抽文本层）、
+  `MINERU_TIMEOUT_SECONDS`、`MINERU_LANG_LIST`、`MINERU_TABLE_ENABLE` /
+  `MINERU_FORMULA_ENABLE` / `MINERU_IMAGE_ANALYSIS`、`MINERU_FALLBACK`。
+- **降级**：MinerU 不可达/解析失败且 `MINERU_FALLBACK=true` 时回退 PyPDFLoader，
+  日志 WARNING，`metadata["parser"]="pypdf"`（正常为 `"mineru"`）；设为 `false` 则直接报错。
+- **注意**：MinerU 本机服务在 `H:\work\mineru-service`，启动方式见该目录 `serve_api.py`
+  （Windows 上需绕开其 ProcessPoolExecutor 的 `BrokenProcessPool`，脚本里已改为进程内渲染）。
+- **自检**：`scripts/check_pdf_layout.py`（渲染规则 + 错误语义 + 在线解析）。
 
 **关键取舍**
 

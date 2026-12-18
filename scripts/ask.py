@@ -46,9 +46,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# 本机有全局 http_proxy。调 127.0.0.1 的 FastAPI 也走代理会多一跳，
+# 本机有全局 http_proxy。调本机 FastAPI 也走代理会多一跳，
 # 且在代理不稳定时表现为"服务没起来"的假象。
-for _host in ("localhost", "127.0.0.1", "::1"):
+from app.core.net import LOOPBACK_IPV4, NO_PROXY_LOCAL_FULL  # noqa: E402
+
+for _host in NO_PROXY_LOCAL_FULL.split(","):
     _current = os.environ.get("NO_PROXY", "")
     if _host not in _current:
         _current = f"{_current},{_host}".strip(",")
@@ -61,7 +63,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 import httpx  # noqa: E402
 
-DEFAULT_API = os.environ.get("RAG_API_BASE", "http://127.0.0.1:8000/api/v1")
+DEFAULT_API = os.environ.get("RAG_API_BASE", f"http://{LOOPBACK_IPV4}:8000/api/v1")
 DEMO_KB_NAME = "问答演示库 · 自动生成"
 TIMEOUT = httpx.Timeout(180.0, connect=5.0)
 
@@ -100,9 +102,9 @@ class Client:
         except httpx.ConnectError as exc:
             raise SystemExit(
                 f"无法连接后端 {self._base}：{exc}\n"
-                "请先启动服务（在项目根的 backend 目录下）：\n"
-                "  .venv\\Scripts\\python.exe -m uvicorn app.main:app "
-                "--host 127.0.0.1 --port 8000"
+                f"请先启动服务（在项目根的 backend 目录下）：\n"
+                f"  .venv\\Scripts\\python.exe -m uvicorn app.main:app "
+                f"--host {LOOPBACK_IPV4} --port 8000"
             ) from exc
         if response.status_code >= 400:
             detail = response.text[:400]

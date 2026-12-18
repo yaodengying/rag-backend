@@ -39,8 +39,13 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.core.net import LOOPBACK_IPV4, NO_PROXY_LOCAL  # noqa: E402
+
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "pdf"
-API = "http://127.0.0.1:8000/api/v1"
+API = f"http://{LOOPBACK_IPV4}:8000/api/v1"
 READY_TIMEOUT = 240  # 冷启动要加载 BGE + 重排权重，本机 CPU 上给足 4 分钟
 
 # 本脚本创建的知识库带这个描述，作为"可以安全清理"的标记。
@@ -84,11 +89,11 @@ def start_server(log_path: Path) -> subprocess.Popen[bytes]:
     环境要点：
         - cwd 必须是 backend 根目录：Settings 按相对路径读 .env，
           换个目录启动会直接因为缺 LLM_BASE_URL 之类的必填项而拒绝启动；
-        - NO_PROXY 必须带上 127.0.0.1，否则全局 http_proxy 会参与本机请求。
+        - NO_PROXY 必须放行本机地址，否则全局 http_proxy 会参与本机请求。
     """
     env = os.environ.copy()
-    env["NO_PROXY"] = "localhost,127.0.0.1"
-    env["no_proxy"] = "localhost,127.0.0.1"
+    env["NO_PROXY"] = NO_PROXY_LOCAL
+    env["no_proxy"] = NO_PROXY_LOCAL
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handle = log_path.open("wb")
     return subprocess.Popen(  # noqa: S603
@@ -98,7 +103,7 @@ def start_server(log_path: Path) -> subprocess.Popen[bytes]:
             "uvicorn",
             "app.main:app",
             "--host",
-            "127.0.0.1",
+            LOOPBACK_IPV4,
             "--port",
             "8000",
         ],
@@ -521,7 +526,7 @@ def main() -> int:
     client = httpx.Client(trust_env=False, timeout=60)
     try:
         if is_ready(client):
-            print("  服务已在 127.0.0.1:8000 运行，复用")
+            print(f"  服务已在 {LOOPBACK_IPV4}:8000 运行，复用")
         else:
             print("  服务未运行，拉起 uvicorn …")
             proc = start_server(log_path)

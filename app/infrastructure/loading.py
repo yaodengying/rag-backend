@@ -5,8 +5,9 @@
 上游是「原始文件落盘」，下游是 parsing.py 的「Document → 领域 Page 映射」。
 
 为什么单独一层，而不是继续塞在 parsing.py 里：
-    加载是**框架相关**的——PDF/DOCX/TXT/MD 用 langchain-community 现成的 Loader，
-    PPTX 用 langchain-core 的 BaseLoader 自定义。换框架、加格式只动本文件。
+    加载是**框架相关**的——PDF 可选 MinerU 版面感知解析（pdf_layout.py，走本地
+    HTTP 服务）或 PyPDFLoader 纯文本；DOCX/TXT/MD 用 langchain-community 现成的
+    Loader；PPTX 用 langchain-core 的 BaseLoader 自定义。换框架、加格式只动本文件。
     而「Document 的 metadata → 领域 Page」是**框架无关**的纯映射，
     留在 parsing.py 后可以脱离 LangChain、脱离磁盘直接单测。
     这与 splitting.py（框架）与领域 Chunk（模型）的分工完全一致。
@@ -71,6 +72,7 @@ from langchain_community.document_loaders import Docx2txtLoader, PyPDFLoader, Te
 from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
 
+from app.core.config import get_settings
 from app.core.exceptions import (
     CorruptedDocumentError,
     DocumentError,
@@ -79,6 +81,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.infrastructure.pdf_layout import MineruClient, MineruError
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +92,7 @@ logger = logging.getLogger(__name__)
 # 已知局限：gb18030 几乎能解码任意字节序列，所以**繁体 Big5 文件可能被
 # 误判成 gb18030 并解出乱码，而不是抛错**。要根治得引入字符集探测，
 # 但那会带来新的不确定性，当前保持确定性优先；需要时把候选顺序调成 big5 在前。
-TEXT_ENCODINGS: tuple[str, ...] = ("utf-8-sig", "utf-8", "gb18030", "big5")
+TEXT_ENCODINGS: tuple[str, ...] = ("utf-8-sig", "utf-8","utf-16","gb18030", "big5")
 
 
 def _resolve_text_encoding(path: Path) -> str | None:
@@ -109,7 +112,6 @@ def _resolve_text_encoding(path: Path) -> str | None:
             continue
         return encoding
     return None
-
 
 class PptxLoader(BaseLoader):
     """PPTX 加载器：一张幻灯片一个 ``Document``（页码 0 起，与 PyPDFLoader 对齐）。
@@ -163,13 +165,51 @@ class PptxLoader(BaseLoader):
 
 
 def _load_pdf(path: str) -> list[Document]:
-    """PDF：PyPDFLoader 逐页加载。
+    """PDF：按 PDF_PARSE_MODE 选择 MinerU 版面感知解析或 PyPDFLoader 纯文本。
 
-    ``mode="page"`` 是显式写出来的——虽然当前默认值就是它，
+    - ``PDF_PARSE_MODE=mineru``：调 MinerU（app/infrastructure/pdf_layout.py）做
+      版面检测 + 阅读顺序 + 标题/表格/公式 + OCR，每页一个 Document。
+      仅当 ``MINERU_FALLBACK=true`` 且 MinerU 不可用/解析失败时才回退 PyPDFLoader；
+      回退是显式降级：日志 WARNING，metadata["parser"]="pypdf"（正常为 "mineru"）。
+    - ``PDF_PARSE_MODE=basic``（默认）：PyPDFLoader 逐页纯文本。
+
+    ``mode="page"`` 两种路径都显式指定——虽然当前默认值就是它，
     但默认值可能随版本变（``mode="single"`` 会把整份文档合成一个 Document，
     页码溯源会整体失效），不能依赖默认。
     """
-    return PyPDFLoader(path, mode="page").load()
+    settings = get_settings()
+    if settings.pdf_parse_mode == "mineru":
+        client = MineruClient(
+            settings.mineru_api_url,
+            timeout=settings.mineru_timeout_seconds,
+            backend=settings.mineru_backend,
+            parse_method=settings.mineru_parse_method,
+            lang_list=settings.mineru_lang_list,
+            table_enable=settings.mineru_table_enable,
+            formula_enable=settings.mineru_formula_enable,
+            image_analysis=settings.mineru_image_analysis,
+        )
+        try:
+            return client.parse(path)
+        except MineruError as exc:
+            if not settings.mineru_fallback:
+                raise DocumentError(
+                    f"PDF 版面感知解析失败：{exc}",
+                    detail={
+                        "format": "PDF",
+                        "parser": "mineru",
+                        "reason": str(exc)[:300],
+                    },
+                ) from exc
+            logger.warning(
+                "MinerU 版面感知解析失败（%s），回退 PyPDFLoader 纯文本：%s", exc, path
+            )
+
+    documents = PyPDFLoader(path, mode="page").load()
+    # 标注实际使用的解析路径，便于排查「这份文档为什么没有标题/表格结构」
+    for document in documents:
+        document.metadata.setdefault("parser", "pypdf")
+    return documents
 
 
 def _load_docx(path: str) -> list[Document]:
@@ -194,8 +234,8 @@ def _load_text(path: str) -> list[Document]:
         # 所以直接构造 Document —— 仍是 LangChain 的数据模型，不破坏下游契约。
         logger.warning("文本编码无法识别，已按 utf-8 + errors=replace 解码：%s", path)
         text = text_path.read_bytes().decode("utf-8", errors="replace")
-        return [Document(page_content=text, metadata={"source": str(path)})]
-    return TextLoader(path, encoding=encoding).load()
+        return [Document(page_content=text, metadata={"source": str(text_path)})]
+    return TextLoader(text_path, encoding=encoding).load()
 
 
 def _load_pptx(path: str) -> list[Document]:

@@ -36,7 +36,7 @@ Schema：
        维度不符时**显式报错并提示重建 collection**，绝不静默重建丢数据。
     2. Milvus 走 gRPC。若本机配置了全局 http_proxy，gRPC 会被代理
        拦成 502（表现为 "HTTP proxy returned response code 502"）。
-       本适配器在连接前会为 localhost 补 NO_PROXY，见 _relax_proxy_for_local()。
+       本适配器在连接前会为本机地址补 NO_PROXY，见 _relax_proxy_for_local()。
     3. page_start / page_end 用 **-1 哨兵**表示"未知"，不用 NULL：
        可空字段在不同 pymilvus 版本上的行为不完全一致，哨兵值最稳。
     4. 写入后 flush：Milvus 的 segment 在 sealed 之前对检索不可见，
@@ -104,6 +104,7 @@ from urllib.parse import urlparse
 
 from app.core.config import get_settings
 from app.core.exceptions import ConfigurationError, RetrievalError, ValidationError
+from app.core.net import LOCAL_HOSTS, LOCAL_OR_WILDCARD_HOSTS, LOOPBACK_IPV4, LOCAL_HOST_NAME
 from app.domain.models import Chunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,8 @@ _MAX_FILENAME = 512
 _MAX_UPSERT_BATCH = 2000
 # 每累计这么多条打一行入库进度日志
 _PROGRESS_EVERY = 2000
+# 读取文档切片时的分页大小（Milvus query 的 limit/offset 分页）
+_LIST_PAGE = 500
 # page_start / page_end 的"未知"哨兵
 _PAGE_UNKNOWN = -1
 # 过滤表达式的安全字符集：kb_id / doc_id 都是 UUID，不应出现引号等字符
@@ -158,14 +161,14 @@ def _relax_proxy_for_local(uri: str) -> None:
     报错是不可读的 502。本机 Milvus 不该走代理，这里直接放行。
     """
     host = urlparse(uri).hostname or ""
-    if host not in {"127.0.0.1", "localhost", "0.0.0.0", "::1"}:
+    if host not in LOCAL_OR_WILDCARD_HOSTS:
         return
     current = os.environ.get("NO_PROXY", "") or os.environ.get("no_proxy", "")
     entries = {item.strip() for item in current.split(",") if item.strip()}
-    missing = {"127.0.0.1", "localhost"} - entries
+    missing = {LOOPBACK_IPV4, LOCAL_HOST_NAME} - entries
     if not missing:
         return
-    merged = ",".join(sorted(entries | {"127.0.0.1", "localhost"}))
+    merged = ",".join(sorted(entries | {LOOPBACK_IPV4, LOCAL_HOST_NAME}))
     os.environ["NO_PROXY"] = merged
     os.environ["no_proxy"] = merged
     logger.warning(
@@ -196,6 +199,22 @@ def _clip_utf8(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
+def _row_to_chunk(entity: dict, kb_id: str = "") -> Chunk:
+    """Milvus 标量字段行 → 领域 Chunk（query 输出与 search 命中共用）。"""
+    page_start = entity.get("page_start")
+    page_end = entity.get("page_end")
+    return Chunk(
+        id=str(entity.get("id", "")),
+        kb_id=str(entity.get("kb_id") or kb_id),
+        doc_id=str(entity.get("doc_id", "")),
+        text=str(entity.get("text") or ""),
+        chunk_index=int(entity.get("chunk_index") or 0),
+        page_start=None if page_start in (None, _PAGE_UNKNOWN) else int(page_start),
+        page_end=None if page_end in (None, _PAGE_UNKNOWN) else int(page_end),
+        filename=str(entity.get("filename", "")),
+    )
+
+
 def _hit_to_chunk(hit: dict, kb_id: str) -> Chunk:
     """Milvus 命中 → 领域 Chunk。
 
@@ -205,19 +224,7 @@ def _hit_to_chunk(hit: dict, kb_id: str) -> Chunk:
     `distance` 的语义随检索方式而变（COSINE 相似度 / BM25 分），
     所以这里**不碰分数**，由调用方决定填进 vector_score 还是 bm25_score。
     """
-    entity = hit.get("entity") or {}
-    page_start = entity.get("page_start")
-    page_end = entity.get("page_end")
-    return Chunk(
-        id=str(entity.get("id", "")),
-        kb_id=str(entity.get("kb_id", kb_id)),
-        doc_id=str(entity.get("doc_id", "")),
-        text=str(entity.get("text", "")),
-        chunk_index=int(entity.get("chunk_index") or 0),
-        page_start=None if page_start in (None, _PAGE_UNKNOWN) else int(page_start),
-        page_end=None if page_end in (None, _PAGE_UNKNOWN) else int(page_end),
-        filename=str(entity.get("filename", "")),
-    )
+    return _row_to_chunk(hit.get("entity") or {}, kb_id)
 
 
 class MilvusVectorStore:
@@ -236,7 +243,7 @@ class MilvusVectorStore:
         """建立连接并记录 collection 名。
 
         Args:
-            uri: 形如 http://127.0.0.1:19530；None 时由 settings 拼装
+            uri: 形如 http://<host>:19530；None 时由 settings 拼装
             collection: collection 名；None 时取 settings.milvus_collection
             user / password: 开启鉴权时传入
 
@@ -272,7 +279,7 @@ class MilvusVectorStore:
         except Exception as exc:  # noqa: BLE001
             raise RetrievalError(
                 f"无法连接 Milvus（{self._uri}）：{exc}；"
-                "请确认容器已启动（docker ps），且 NO_PROXY 已放行 localhost"
+                "请确认容器已启动（docker ps），且 NO_PROXY 已放行本机地址"
             ) from exc
         logger.info("Milvus 已连接：%s，collection=%s", self._uri, self._collection)
 
@@ -670,6 +677,48 @@ class MilvusVectorStore:
                 RetrievedChunk(chunk=_hit_to_chunk(hit, kb_id), bm25_score=score)
             )
         return results
+
+    # ---------- 读取文档切片 ----------
+
+    def list_by_doc(self, doc_id: str) -> list[Chunk]:
+        """列出某文档的全部片段（按 chunk_index 升序，正文完整返回）。
+
+        Milvus query 不支持排序，按 `doc_id` 过滤后分页取回，再在内存里
+        按 `(chunk_index, id)` 排序——与检索融合的并列打破规则一致，
+        保证切片详情顺序稳定、可与 chunk_index 对照。
+
+        Args:
+            doc_id: 文档 ID
+
+        Raises:
+            ValidationError: doc_id 格式非法
+            RetrievalError: Milvus 查询失败
+        """
+        expression = f'doc_id == "{_checked_id(doc_id, "doc_id")}"'
+        rows: list[dict] = []
+        offset = 0
+        try:
+            while True:
+                batch = self._client.query(
+                    collection_name=self._collection,
+                    filter=expression,
+                    output_fields=list(_SCALAR_FIELDS),
+                    limit=_LIST_PAGE,
+                    offset=offset,
+                )
+                batch = list(batch or [])
+                rows.extend(batch)
+                if len(batch) < _LIST_PAGE:
+                    break
+                offset += len(batch)
+        except Exception as exc:  # noqa: BLE001
+            raise RetrievalError(
+                f"Milvus 读取文档切片失败（collection={self._collection}，doc={doc_id}）：{exc}"
+            ) from exc
+
+        chunks = [_row_to_chunk(row) for row in rows if isinstance(row, dict)]
+        chunks.sort(key=lambda chunk: (chunk.chunk_index, chunk.id))
+        return chunks
 
     # ---------- 删除 ----------
 

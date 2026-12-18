@@ -34,6 +34,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
+from app.core.net import LOOPBACK_IPV4  # noqa: E402
 from app.domain.models import Citation  # noqa: E402
 from scripts.rag_eval.dataset import (  # noqa: E402
     DatasetError,
@@ -329,7 +330,7 @@ def check_report() -> None:
         ragas_scores={"s1": {"faithfulness": 0.75}},
         metrics=[],
         summary=summary,
-        config={"llm_model": "qwen2:7b", "llm_base_url": "http://127.0.0.1:11434/v1"},
+        config={"llm_model": "qwen2:7b", "llm_base_url": f"http://{LOOPBACK_IPV4}:11434/v1"},
         duration_s=1.5,
     )
 
